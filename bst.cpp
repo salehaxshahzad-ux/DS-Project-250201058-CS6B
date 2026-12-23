@@ -15,7 +15,11 @@ const int ROAD_ROWS = 15;
 const int METERS_PER_ROW = 5;
 
 struct TrackObject { int id, lane, distance, type; char symbol; int color; };
-struct BSTNode { TrackObject data; BSTNode *left, *right; BSTNode(TrackObject d) : data(d), left(nullptr), right(nullptr) {} };
+struct BSTNode {
+    TrackObject data;
+    BSTNode *left, *right;
+    BSTNode(TrackObject d) : data(d), left(nullptr), right(nullptr) {}
+};
 
 class BSTEngine {
 private:
@@ -30,104 +34,155 @@ private:
         return 0;
     }
 
-    BSTNode* insertRec(BSTNode* n, TrackObject obj) {
-        if (!n) { nodeCount++; return new BSTNode(obj); }
-        if (cmpKey(obj, n->data) < 0) n->left = insertRec(n->left, obj);
-        else n->right = insertRec(n->right, obj);
+    BSTNode* findMinNode(BSTNode* n, BSTNode*& parent) {
+        parent = nullptr;
+        while (n && n->left) { comparisons++; parent = n; n = n->left; }
         return n;
-    }
-
-    void findNextRec(BSTNode* n, int lane, int dist, bool& found, TrackObject& best) {
-        if (!n) return;
-        comparisons++;
-        if (n->data.distance < dist) findNextRec(n->right, lane, dist, found, best);
-        else {
-            findNextRec(n->left, lane, dist, found, best);
-            comparisons++;
-            if (n->data.lane == lane && n->data.distance >= dist) {
-                comparisons++;
-                if (!found || n->data.distance < best.distance) { best = n->data; found = true; }
-            }
-            if (!found) findNextRec(n->right, lane, dist, found, best);
-        }
-    }
-
-    void collideRec(BSTNode* n, int lane, int minD, int maxD, bool& hit, TrackObject& hitObj) {
-        if (!n || hit) return;
-        comparisons++; if (n->data.distance >= minD) collideRec(n->left, lane, minD, maxD, hit, hitObj);
-        if (hit) return;
-        comparisons++; if (n->data.lane == lane && n->data.distance >= minD && n->data.distance <= maxD) { hit = true; hitObj = n->data; return; }
-        comparisons++; if (n->data.distance <= maxD) collideRec(n->right, lane, minD, maxD, hit, hitObj);
-    }
-
-    BSTNode* minRec(BSTNode* n) { if (!n || !n->left) return n; comparisons++; return minRec(n->left); }
-
-    BSTNode* deleteRec(BSTNode* n, TrackObject target, bool& removed) {
-        if (!n) return nullptr;
-        int c = cmpKey(target, n->data);
-        if (c < 0) n->left = deleteRec(n->left, target, removed);
-        else if (c > 0) n->right = deleteRec(n->right, target, removed);
-        else {
-            removed = true; nodeCount--;
-            if (!n->left) { BSTNode* r = n->right; delete n; return r; }
-            if (!n->right) { BSTNode* l = n->left; delete n; return l; }
-            BSTNode* s = minRec(n->right); n->data = s->data; bool d = false;
-            n->right = deleteRec(n->right, s->data, d); nodeCount++;
-        }
-        return n;
-    }
-
-    void collectPassedRec(BSTNode* n, int cutoff, TrackObject* out, int& idx, int maxIdx) {
-        if (!n || idx >= maxIdx) return;
-        comparisons++;
-        collectPassedRec(n->left, cutoff, out, idx, maxIdx);
-        if (n->data.distance < cutoff && idx < maxIdx) out[idx++] = n->data;
-        if (n->data.distance < cutoff) collectPassedRec(n->right, cutoff, out, idx, maxIdx);
-    }
-
-    void visibleRec(BSTNode* n, int minD, int maxD, TrackObject* out, int& idx, int maxIdx) {
-        if (!n || idx >= maxIdx) return;
-        if (n->data.distance >= minD) visibleRec(n->left, minD, maxD, out, idx, maxIdx);
-        if (idx < maxIdx && n->data.distance >= minD && n->data.distance <= maxD) out[idx++] = n->data;
-        if (idx < maxIdx && n->data.distance <= maxD) visibleRec(n->right, minD, maxD, out, idx, maxIdx);
     }
 
 public:
     BSTEngine() : root(nullptr), nodeCount(0), comparisons(0) {}
-    ~BSTEngine() {
-        if (!root) return;
-        BSTNode** stk = new BSTNode*[nodeCount + 16]; int top = 0; stk[top++] = root;
-        while (top > 0) { BSTNode* c = stk[--top]; if (c->left) stk[top++] = c->left; if (c->right) stk[top++] = c->right; delete c; }
-        delete[] stk;
-    }
+    ~BSTEngine() { clear(); }
 
-    const char* name() const { return "Recursive BST"; }
+    const char* name() const { return "BST"; }
     void resetMetrics() { comparisons = 0; }
     long long getComparisons() const { return comparisons; }
     int size() const { return nodeCount; }
-    double memoryMB() const { return (double)(sizeof(BSTEngine) + (long long)nodeCount * sizeof(BSTNode)) / (1024.0 * 1024.0); }
+    double memoryMB() const {
+        return (double)(sizeof(BSTEngine) + (long long)nodeCount * sizeof(BSTNode)) / (1024.0 * 1024.0);
+    }
+
+    void clear() {
+        if (!root) { nodeCount = 0; return; }
+        BSTNode* stk[4096];
+        int top = 0;
+        stk[top++] = root;
+        while (top > 0) {
+            BSTNode* c = stk[--top];
+            if (c->left && top < 4096) stk[top++] = c->left;
+            if (c->right && top < 4096) stk[top++] = c->right;
+            delete c;
+        }
+        root = nullptr;
+        nodeCount = 0;
+    }
 
     void spawn(int id, int lane, int distance, int type) {
-        if (lane >= 0 && lane < NUM_LANES) root = insertRec(root, {id, lane, distance, type, (char)('A' + (rand() % 26)), 9 + (rand() % 6)});
+        if (lane < 0 || lane >= NUM_LANES) return;
+        TrackObject obj = {id, lane, distance, type, (char)('A' + (rand() % 26)), 9 + (rand() % 6)};
+        BSTNode* newNode = new BSTNode(obj);
+        if (!root) { root = newNode; nodeCount++; return; }
+        BSTNode* cur = root;
+        BSTNode* parent = nullptr;
+        while (cur) {
+            parent = cur;
+            if (cmpKey(obj, cur->data) < 0) cur = cur->left;
+            else cur = cur->right;
+        }
+        if (cmpKey(obj, parent->data) < 0) parent->left = newNode;
+        else parent->right = newNode;
+        nodeCount++;
     }
-    bool findNextObject(int lane, int currentDist, TrackObject& outObj) { bool f = false; findNextRec(root, lane, currentDist, f, outObj); return f; }
-    bool collide(int lane, int carDist, int hitWindow, TrackObject& hitObj) { bool h = false; collideRec(root, lane, carDist - hitWindow, carDist + hitWindow, h, hitObj); return h; }
+
+    bool findNextObject(int lane, int currentDist, TrackObject& outObj) {
+        if (!root) return false;
+        bool found = false;
+        int bestDist = 2147483647;
+        BSTNode* stk[512];
+        int top = 0;
+        stk[top++] = root;
+        while (top > 0) {
+            BSTNode* cur = stk[--top];
+            comparisons++;
+            if (cur->data.lane == lane && cur->data.distance >= currentDist) {
+                comparisons++;
+                if (cur->data.distance < bestDist) { bestDist = cur->data.distance; outObj = cur->data; found = true; }
+            }
+            if (cur->left && cur->data.distance >= currentDist && top < 512) stk[top++] = cur->left;
+            if (cur->right && top < 512) stk[top++] = cur->right;
+        }
+        return found;
+    }
+
+    bool collide(int lane, int carDist, int hitWindow, TrackObject& hitObj) {
+        if (!root) return false;
+        int minD = carDist - hitWindow, maxD = carDist + hitWindow;
+        BSTNode* stk[512];
+        int top = 0;
+        stk[top++] = root;
+        while (top > 0) {
+            BSTNode* cur = stk[--top];
+            comparisons++;
+            if (cur->data.lane == lane && cur->data.distance >= minD && cur->data.distance <= maxD) {
+                hitObj = cur->data;
+                return true;
+            }
+            if (cur->left && cur->data.distance >= minD && top < 512) stk[top++] = cur->left;
+            if (cur->right && cur->data.distance <= maxD && top < 512) stk[top++] = cur->right;
+        }
+        return false;
+    }
+
+    bool removeObject(int id, int lane, int distance) {
+        TrackObject target = {id, lane, distance, 0, 'A', 15};
+        BSTNode* cur = root; BSTNode* parent = nullptr; int dir = 0;
+        while (cur) {
+            int c = cmpKey(target, cur->data);
+            if (c == 0) break;
+            parent = cur;
+            if (c < 0) { cur = cur->left; dir = -1; }
+            else { cur = cur->right; dir = 1; }
+        }
+        if (!cur) return false;
+        nodeCount--;
+        if (!cur->left || !cur->right) {
+            BSTNode* child = cur->left ? cur->left : cur->right;
+            if (!parent) root = child;
+            else if (dir < 0) parent->left = child;
+            else parent->right = child;
+            delete cur;
+            return true;
+        }
+        BSTNode* succParent = nullptr;
+        BSTNode* succ = findMinNode(cur->right, succParent);
+        cur->data = succ->data;
+        if (succParent) succParent->left = succ->right;
+        else cur->right = succ->right;
+        delete succ;
+        return true;
+    }
 
     int moveCar(int lane, int& carDist, int step, int hitWindow, bool& crashed, TrackObject& hitObj) {
         carDist += step;
         crashed = collide(lane, carDist, hitWindow, hitObj);
-        int cap = nodeCount + 1;
-        TrackObject* passed = new TrackObject[cap];
-        int cnt = 0;
-        collectPassedRec(root, carDist - hitWindow, passed, cnt, cap);
-        for (int i = 0; i < cnt; i++) { bool d = false; root = deleteRec(root, passed[i], d); }
-        delete[] passed;
-        return cnt;
+        int cutoff = carDist - hitWindow, removed = 0;
+        while (root && root->data.distance < cutoff && removed < 32) {
+            comparisons++;
+            BSTNode* target = root; BSTNode* parent = nullptr;
+            while (target->left) { comparisons++; parent = target; target = target->left; }
+            BSTNode* replacement = target->right;
+            if (!parent) root = replacement;
+            else parent->left = replacement;
+            delete target;
+            nodeCount--;
+            removed++;
+        }
+        return removed;
     }
 
     void getVisibleObjects(int carDist, TrackObject* outList, int& outCount, int maxOut) {
         outCount = 0;
-        visibleRec(root, carDist - METERS_PER_ROW, carDist + ROAD_ROWS * METERS_PER_ROW, outList, outCount, maxOut);
+        if (!root) return;
+        int minD = carDist - METERS_PER_ROW, maxD = carDist + ROAD_ROWS * METERS_PER_ROW;
+        BSTNode* stk[512];
+        int top = 0;
+        stk[top++] = root;
+        while (top > 0 && outCount < maxOut) {
+            BSTNode* cur = stk[--top];
+            if (cur->data.distance >= minD && cur->data.distance <= maxD) outList[outCount++] = cur->data;
+            if (cur->left && cur->data.distance >= minD && top < 512) stk[top++] = cur->left;
+            if (cur->right && cur->data.distance <= maxD && top < 512) stk[top++] = cur->right;
+        }
     }
 };
 
@@ -146,8 +201,28 @@ void seedFairWaves(BSTEngine& eng, int targetObjects, int startDist = 35) {
     }
 }
 
-void drawGameFrame(HANDLE hConsole, int playerLane, int carDist, int score, BSTEngine& eng, long long lastComps, const char* banner) {
-    SetConsoleCursorPosition(hConsole, {0, 0});
+void exportSampleObjectsCSV(int targetObjects) {
+    ofstream objCsv("track_objects_bst.csv");
+    objCsv << "id,lane,distance,type\n";
+    srand(20261216);
+    int spawned = 0, waveDist = 35;
+    while (spawned < targetObjects) {
+        int obstaclesInWave = 2 + (rand() % 2);
+        bool usedLane[NUM_LANES] = {false};
+        for (int k = 0; k < obstaclesInWave && spawned < targetObjects; k++) {
+            int lane = rand() % NUM_LANES;
+            while (usedLane[lane]) lane = (lane + 1) % NUM_LANES;
+            usedLane[lane] = true;
+            int type = 1 + (rand() % 3);
+            objCsv << (++spawned) << "," << lane << "," << waveDist << "," << type << "\n";
+        }
+        waveDist += 20;
+    }
+    objCsv.close();
+}
+
+void drawGameFrame(HANDLE hConsole, int playerLane, int carDist, int score, BSTEngine& eng, long long lastComps, const char* status) {
+    COORD pos = {0, 0}; SetConsoleCursorPosition(hConsole, pos);
     TrackObject vis[128]; int visCount = 0; eng.getVisibleObjects(carDist, vis, visCount, 128);
     const int playerRow = 12;
     for (int r = 0; r < ROAD_ROWS; r++) {
@@ -166,7 +241,7 @@ void drawGameFrame(HANDLE hConsole, int playerLane, int carDist, int score, BSTE
     SetConsoleTextAttribute(hConsole, 14);
     cout << "\n===================================================\n";
     cout << " SCORE: " << setw(5) << left << score << " | DIST: " << setw(6) << carDist << "m | OBJECTS: " << eng.size() << "   \n";
-    cout << " [" << eng.name() << "] Frame Comparisons: " << setw(10) << lastComps << " (" << banner << ")\n";
+    cout << " [" << eng.name() << "] Frame Comps: " << setw(10) << lastComps << " (" << status << ")\n";
     cout << " Controls: <- / -> or A/D to dodge | Q to quit     \n";
     cout << "===================================================\n";
     SetConsoleTextAttribute(hConsole, 15);
@@ -174,9 +249,11 @@ void drawGameFrame(HANDLE hConsole, int playerLane, int carDist, int score, BSTE
 
 void playLiveGame(int initialObjects) {
     system("cls"); HANDLE hConsole = GetStdHandle(STD_OUTPUT_HANDLE);
-    BSTEngine eng; seedFairWaves(eng, initialObjects, 35);
+    cout << "Seeding " << initialObjects << " objects into BST...\n" << flush;
+    srand(20261216); BSTEngine eng; seedFairWaves(eng, initialObjects, 35);
+    system("cls");
     int playerLane = NUM_LANES / 2, carDist = -20, score = 0; bool gameOver = false; TrackObject hitObj;
-    drawGameFrame(hConsole, playerLane, carDist, score, eng, 0, "1s START"); Sleep(1000);
+    drawGameFrame(hConsole, playerLane, carDist, score, eng, 0, "START"); Sleep(1000);
     while (!gameOver && eng.size() > 0) {
         if (_kbhit()) {
             int ch = _getch(); if (ch == 'q' || ch == 'Q') break;
@@ -194,30 +271,48 @@ void playLiveGame(int initialObjects) {
 }
 
 void runBenchmark() {
-    ofstream csv("benchmark_bst.csv"); csv << "Structure,N,Spawn_ms,Ops_ms,RAM_MB,Comparisons\n";
-    cout << "\n" << left << setw(10) << "N" << setw(14) << "Spawn(ms)" << setw(14) << "Ops(ms)" << setw(12) << "RAM(MB)" << setw(18) << "Comparisons\n";
-    cout << string(68, '-') << "\n";
+    ofstream csv("benchmark_bst.csv");
+    csv << "Structure,N,OpsCount,Spawn_ms,MixedOps_ms,RAM_MB,Comparisons\n";
+    csv.flush();
+
+    cout << "\n" << left << setw(10) << "N" << setw(10) << "Ops" << setw(14) << "Spawn(ms)"
+         << setw(14) << "Mixed(ms)" << setw(12) << "RAM(MB)" << setw(18) << "Comparisons\n";
+    cout << string(78, '-') << "\n";
+
     int sizes[] = {10000, 25000, 50000, 100000};
     for (int n : sizes) {
+        cout << "Running N=" << n << "...\n" << flush;
         srand(20261216); BSTEngine eng;
         auto t0 = high_resolution_clock::now(); seedFairWaves(eng, n, 35); auto t1 = high_resolution_clock::now();
-        eng.resetMetrics(); TrackObject obj, hit; bool crashed = false; int dummyDist = 6000;
+
+        eng.resetMetrics(); TrackObject obj, hit; bool crashed = false; int d = 5000;
+        int opLimit = (n <= 50000) ? 3000 : 1000;
         auto q0 = high_resolution_clock::now();
-        for (int i = 0; i < 500; i++) { eng.findNextObject(i % NUM_LANES, 5000 + i * 20, obj); eng.collide(i % NUM_LANES, 5000 + i * 20, 2, hit); }
-        eng.moveCar(2, dummyDist, 5, 2, crashed, hit);
+        for (int i = 0; i < opLimit; i++) eng.findNextObject(i % NUM_LANES, d + i * 20, obj);
+        for (int i = 0; i < opLimit; i++) eng.collide(i % NUM_LANES, d + i * 20, 2, hit);
+        for (int i = 1; i <= opLimit && i <= n; i++) eng.removeObject(i, (i - 1) % NUM_LANES, 35 + ((i - 1) / 3) * 20);
+        for (int i = 0; i < opLimit && eng.size() > 0; i++) { eng.moveCar(i % NUM_LANES, d, 5, 2, crashed, hit); if (crashed) { d += 20; crashed = false; } }
         auto q1 = high_resolution_clock::now();
-        double spawnMs = duration<double, milli>(t1 - t0).count(), opsMs = duration<double, milli>(q1 - q0).count(), ram = eng.memoryMB();
-        cout << left << setw(10) << n << setw(14) << fixed << setprecision(2) << spawnMs << setw(14) << opsMs << setw(12) << ram << setw(18) << eng.getComparisons() << "\n";
-        csv << "BST," << n << "," << spawnMs << "," << opsMs << "," << ram << "," << eng.getComparisons() << "\n";
+
+        double spawnMs = duration<double, milli>(t1 - t0).count();
+        double opsMs = duration<double, milli>(q1 - q0).count();
+        double ram = eng.memoryMB();
+        int totalOps = opLimit * 4;
+        cout << left << setw(10) << n << setw(10) << totalOps << setw(14) << fixed << setprecision(2)
+             << spawnMs << setw(14) << opsMs << setw(12) << ram << setw(18) << eng.getComparisons() << "\n";
+        csv << "BST," << n << "," << totalOps << "," << spawnMs << "," << opsMs << "," << ram << "," << eng.getComparisons() << "\n";
+        csv.flush();
     }
-    csv.close(); cout << "Saved benchmark_bst.csv\n";
+    csv.close();
+    exportSampleObjectsCSV(100000);
+    cout << "\nSaved benchmark_bst.csv and track_objects_bst.csv\n";
 }
 
 int main() {
     srand((unsigned int)time(0));
     while (true) {
         system("cls");
-        cout << "=== TurboLane (5-Lane High-Speed): Recursive BST ===\n";
+        cout << "=== TurboLane (5-Lane High-Speed): BST ===\n";
         cout << "1. Play Live Game (1,000 Track Objects)\n2. Play Live Game (100,000 Track Objects)\n3. Run Benchmark & CSV (10k, 25k, 50k, 100k)\n4. Exit\nChoice: ";
         int c; cin >> c;
         if (c == 1) playLiveGame(1000); else if (c == 2) playLiveGame(100000); else if (c == 3) { runBenchmark(); system("pause"); } else break;
